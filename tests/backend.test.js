@@ -285,3 +285,79 @@ test('Migrate lịch sử cũ có cột người: bỏ cột người, giữ th�
   assert.ok(!all.includes('Lan'), 'tên cũ đã được xoá khỏi Sheet');
   assert.equal(g.get().info.lanTaiCuoi.soMa, 1);
 });
+
+/* ---------------- Sao lưu hằng tuần ---------------- */
+const slSheets = (g) => Object.keys(g.sheets).filter((n) => /^SL_/.test(n)).sort();
+
+test('Sao lưu: chép KHO (đủ 8 cột) vào sheet ẩn SL_yyyy-mm-dd_KHO, ghi lịch sử và thời gian sao lưu', () => {
+  const g = createGas();
+  g.post(up([{ ma: '012345678901' }, { ma: 'AAAA1111' }]));
+  g.post(rec('shopee', [k('AAAA1111', 'Shop A', 'Đơn hàng')]));
+  const r = g.ctx.saoLuuKho();
+  assert.deepEqual([r.sheet, r.soMa, r.xoa], ['SL_2026-10-27_KHO', 2, 0]);
+  const sh = g.sheets['SL_2026-10-27_KHO'];
+  assert.equal(sh.hidden, true, 'sheet sao lưu được ẩn');
+  assert.deepEqual(sh.data[0], KHO_HEADER);
+  const rows = sh.getRange(2, 1, 2, 8).getDisplayValues();
+  assert.deepEqual(rows.find((x) => x[0] === '012345678901').slice(0, 4), ['012345678901', '012345678901', '27/10/2026', 'cho'], 'giữ số 0 đầu, dạng chữ');
+  assert.deepEqual(rows.find((x) => x[0] === 'AAAA1111').slice(3, 6), ['khop', 'shopee', 'Shop A']);
+  const st = g.get();
+  assert.equal(st.info.saoLuuCuoi, '2026-10-27T03:00:00.000Z');
+  assert.deepEqual(st.info.saoLuu, [{ ngay: '2026-10-27', soMa: 2 }]);
+  assert.equal(st.lichSu[0].hanhDong, 'Sao lưu');
+  // Sao lưu lại cùng ngày: ghi đè, không nhân đôi
+  g.post(up([{ ma: 'BBBB2222' }]));
+  g.ctx.saoLuuKho();
+  assert.deepEqual(slSheets(g), ['SL_2026-10-27_KHO']);
+  assert.equal(g.get().info.saoLuu[0].soMa, 3);
+});
+
+test('Sao lưu: chỉ giữ 8 bản gần nhất', () => {
+  const g = createGas();
+  g.post(up([{ ma: 'AAAA1111' }]));
+  for (let i = 0; i < 10; i++) {
+    g.state.now = new Date(Date.UTC(2026, 9, 4 + 7 * i, 20));   // Chủ nhật 3 giờ sáng giờ VN
+    g.ctx.saoLuuKho();
+  }
+  const list = g.get().info.saoLuu.map((b) => b.ngay);
+  assert.equal(list.length, 8);
+  assert.equal(list[0], '2026-12-07', 'mới nhất trước');
+  assert.equal(list[7], '2026-10-19');
+  assert.equal(slSheets(g).length, 8);
+  assert.match(g.get().lichSu[0].chiTiet, /xoá 1 bản cũ/);
+});
+
+test('Sao lưu ngay từ trang (action saoLuu) và trigger hằng tuần không nhân đôi', () => {
+  const g = createGas();
+  g.post(up([{ ma: 'AAAA1111' }]));
+  const st = g.post({ action: 'saoLuu' });
+  assert.equal(st.ok, true, st.thongBao);
+  assert.deepEqual(st.info.saoLuu, [{ ngay: '2026-10-27', soMa: 1 }]);
+  g.ctx.taoTriggerSaoLuu(); g.ctx.taoTriggerSaoLuu(); g.ctx.taoTriggerDonKho();
+  const sl = g.state.triggers.filter((t) => t.fn === 'saoLuuKho');
+  assert.equal(sl.length, 1);
+  assert.deepEqual([sl[0].weekDay, sl[0].atHour, sl[0].tz], ['SUNDAY', 3, 'Asia/Ho_Chi_Minh']);
+  assert.equal(g.state.triggers.length, 2, 'trigger dọn kho vẫn còn');
+  g.state.lockFree = false;
+  assert.throws(() => g.ctx.saoLuuKho(), /đang ghi kho/);
+});
+
+test('Khôi phục từ sao lưu: đúng trạng thái + nhãn, cần đúng phiên bản, Hoàn tác được', () => {
+  const g = createGas();
+  g.post(up([{ ma: 'AAAA1111' }, { ma: 'BBBB2222' }]));
+  g.post(rec('tiktok', [k('AAAA1111', 'Gian T', 'Trả hàng')]));
+  g.ctx.saoLuuKho();
+  g.state.now = new Date('2026-10-28T03:00:00Z');
+  const lo = g.post(up([{ ma: 'CCCC3333' }, { ma: 'DDDD4444' }], { cheDo: 'thay', phienBan: g.get().info.phienBan }));
+  assert.deepEqual(codesOf(lo), ['AAAA1111', 'CCCC3333', 'DDDD4444'], 'lỡ thay thế nhầm');
+  assert.equal(g.post({ action: 'khoiPhuc', ngay: '2026-10-27', phienBan: '0' }).loi, 'STALE');
+  assert.equal(g.post({ action: 'khoiPhuc', ngay: '2026-01-01', phienBan: lo.info.phienBan }).loi, 'NO_BACKUP');
+  assert.equal(g.post({ action: 'khoiPhuc', ngay: '../KHO', phienBan: lo.info.phienBan }).loi, 'BAD_DATE');
+  const st = g.post({ action: 'khoiPhuc', ngay: '2026-10-27', phienBan: lo.info.phienBan });
+  assert.equal(st.ok, true, st.thongBao);
+  assert.deepEqual(codesOf(st), ['AAAA1111', 'BBBB2222']);
+  assert.deepEqual(byCode(st).AAAA1111.slice(3), ['khop', 'tiktok', 'Gian T', 'Trả hàng', '27/10/2026']);
+  assert.equal(st.lichSu[0].hanhDong, 'Khôi phục sao lưu');
+  const u = g.post({ action: 'undo', phienBan: st.info.phienBan });
+  assert.deepEqual(codesOf(u), ['AAAA1111', 'CCCC3333', 'DDDD4444'], 'Hoàn tác quay về trước khi khôi phục');
+});

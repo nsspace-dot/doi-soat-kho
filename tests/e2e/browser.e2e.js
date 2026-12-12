@@ -394,6 +394,21 @@ async function main() {
     assert.deepEqual(khopRow.slice(2, 3).concat(khopRow.slice(5, 8)), ['Đã khớp', 'Shopee', 'Shop A', 'Đơn hàng']);
     step('Tải kho về Excel để sao lưu');
 
+    // Sao lưu ngay -> lỡ thay thế kho -> khôi phục từ bản sao lưu (đủ trạng thái)
+    await page.click('#kho_btnSaoLuu');
+    await page.locator('#kho_slBody tr button', { hasText: 'Khôi phục bản này' }).waitFor();
+    assert.match(await page.textContent('#kho_slNote'), /^Lần cuối: \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
+    const truocSL = ctl.gas.get().kho.map((r) => r.join('|')).sort();
+    ctl.gas.post({ action: 'upload', cheDo: 'thay', phienBan: ctl.gas.get().info.phienBan, items: [{ ma: 'NHAM00000001' }] });
+    await page.click('#st_refresh');
+    await page.locator('#st_count', { hasText: /^1$/ }).waitFor();
+    await page.click('#kho_slBody button[data-ngay]');
+    await page.locator('.modal', { hasText: 'Khôi phục kho từ bản sao lưu' }).waitFor();
+    await modalClick(page, 'Khôi phục');
+    await page.locator('#kho_history tr', { hasText: 'Khôi phục sao lưu' }).first().waitFor();
+    assert.deepEqual(ctl.gas.get().kho.map((r) => r.join('|')).sort(), truocSL, 'khôi phục đúng cả trạng thái và nhãn');
+    step('Sao lưu ngay + khôi phục từ bản sao lưu: kho quay về đủ trạng thái Chờ / Đã khớp');
+
     /* ---- Chủ đề (theme) ---- */
     assert.equal(await page.getAttribute('html', 'data-theme'), 'meo-light', 'mặc định: Mèo con, Sáng');
     assert.equal(await page.locator('#theme-toggle').count(), 0, 'đã bỏ nút sáng/tối cũ');

@@ -24,6 +24,8 @@ Trang không đăng nhập, không hỏi tên: ai có link đều dùng được
    **`taoTriggerDonKho`** → bấm **▶ Chạy**. Google hỏi thêm quyền "chạy khi bạn vắng mặt" thì **Cho phép**.
    Kiểm tra: menu bên trái **⏰ Trình kích hoạt** có một dòng `donKho`, chạy **hằng ngày, 2–3 giờ sáng**.
    Chạy lại hàm này cũng không tạo trùng.
+8. **Tạo lịch sao lưu tự động** (chạy MỘT lần): chọn hàm **`taoTriggerSaoLuu`** → **▶ Chạy**.
+   Kiểm tra: **⏰ Trình kích hoạt** có thêm dòng `saoLuuKho`, chạy **mỗi Chủ nhật, 3–4 giờ sáng**. Chạy lại cũng không tạo trùng.
 
 Kiểm tra nhanh: mở link `/exec` trên trình duyệt, phải thấy một dòng chữ bắt đầu bằng `{"ok":true,...`.
 Lần đầu gọi, script tự tạo các sheet `KHO`, `KHO_TRUOC`, `THONG_TIN`, `LICH_SU`.
@@ -42,7 +44,8 @@ Bản mới **không xoá mã khi khớp** mà chỉ đổi trạng thái, nên 
    - Cột người tải (sheet `KHO`) và cột người (sheet `LICH_SU`) bị bỏ.
    - Chạy lại bao nhiêu lần cũng an toàn: kho đã đúng cấu trúc thì không làm gì.
    - Lịch sử ghi một dòng "Chuyển đổi dữ liệu" kèm số mã đã chuyển.
-5. Chạy **`taoTriggerDonKho`** một lần như bước A7.
+5. Chạy **`taoTriggerDonKho`** và **`taoTriggerSaoLuu`** mỗi hàm một lần như bước A7, A8. (Đã chạy `taoTriggerDonKho`
+   ở lần nâng cấp trước thì chỉ cần chạy `taoTriggerSaoLuu`.)
 6. Báo cả nhóm **tải lại trang** (Ctrl+F5 / kéo xuống làm mới trên điện thoại). Trang bản cũ còn mở sẽ bị máy chủ từ chối
    khi đối soát, kèm lời nhắc tải lại; kho không bị ảnh hưởng.
 
@@ -155,7 +158,8 @@ Lựa chọn chỉ lưu trên trình duyệt của bạn, không ảnh hưởng 
 | --- | --- |
 | Vừa lưu nhầm, vừa bấm "Thay thế kho" nhầm, hoặc vừa đồng ý chuyển nhầm sang Đã khớp | Tab **Kho / Đối soát › ↩ Hoàn tác**. Kho quay về **trạng thái ngay trước lần ghi gần nhất**, gồm cả **trạng thái, sàn, gian, loại file, ngày khớp** của từng mã. Bấm Hoàn tác lần nữa để làm lại. |
 | Lần dọn tự động đêm qua xoá mã mà bạn còn cần | Nếu chưa ai ghi gì sau đó: **↩ Hoàn tác** (lần dọn cũng là một "lần ghi"). |
-| Nhầm từ 2 lần ghi trước trở lên | Hoàn tác chỉ lùi được 1 bước. Xem bảng **Lịch sử** để biết lúc nào làm gì. Cách khôi phục đầy đủ (kể cả trạng thái): mở Google Sheet → **Tệp › Lịch sử phiên bản › Xem lịch sử phiên bản** → chọn thời điểm trước khi nhầm → **Khôi phục phiên bản này**. Sheet `KHO_TRUOC` là bản ngay trước lần ghi gần nhất. |
+| Nhầm từ 2 lần ghi trước trở lên, hoặc phát hiện nhầm sau vài ngày | Tab **Kho / Đối soát** → khung **Sao lưu tự động** → chọn bản sao lưu trước lúc nhầm → **Khôi phục bản này**. Kho quay về đúng bản đó, gồm cả trạng thái Chờ đối soát / Đã khớp, sàn, gian, loại file, ngày khớp. Khôi phục cũng là một lần ghi: bấm **↩ Hoàn tác** ngay sau đó nếu chọn nhầm bản. Lưu ý: các mã tải lên / đối soát **sau** ngày sao lưu sẽ mất, cần nạp lại. |
+| Bản sao lưu không đủ gần | Hoàn tác chỉ lùi được 1 bước. Xem bảng **Lịch sử** để biết lúc nào làm gì. Cách khôi phục đầy đủ (kể cả trạng thái): mở Google Sheet → **Tệp › Lịch sử phiên bản › Xem lịch sử phiên bản** → chọn thời điểm trước khi nhầm → **Khôi phục phiên bản này**. Sheet `KHO_TRUOC` là bản ngay trước lần ghi gần nhất. |
 | Chỉ có file **Tải kho về Excel** đã sao lưu | Kéo file vào tab Kho → **Thay thế kho**: khôi phục phần **Chờ đối soát** với ngày đối soát cũ. Dòng **Đã khớp** trong file sao lưu bị bỏ qua (không bị đưa về Chờ); muốn khôi phục cả Đã khớp thì dùng Lịch sử phiên bản của Google Sheet. |
 | Báo "Kho vừa được người khác thay đổi" | Có người khác vừa ghi. Bấm **⟳ Làm mới** rồi làm lại. |
 | Báo "Có người khác đang ghi kho" | Hai người bấm cùng lúc (hoặc đang chạy dọn kho). Đợi vài giây rồi bấm lại. |
@@ -163,7 +167,11 @@ Lựa chọn chỉ lưu trên trình duyệt của bạn, không ảnh hưởng 
 | Báo "Máy chủ trả về một trang web thay vì dữ liệu" | Web app chưa để quyền **Bất kỳ ai**, hoặc link trong `js/config.js` không kết thúc bằng `/exec`. Làm lại bước A4 và B1. |
 | Báo "Không kết nối được" / "phản hồi quá lâu" | Kiểm tra mạng rồi bấm lại. Dữ liệu bạn vừa dán vẫn còn trên trang. Nếu đó là thao tác ghi, bấm **Làm mới** trước để xem kho đã đổi chưa. |
 
-**Sao lưu**: thỉnh thoảng (vd. mỗi tháng) bấm **⬇ Tải kho về Excel** và cất file. File có đủ cột Trạng thái, Sàn, Gian hàng,
+**Sao lưu tự động**: mỗi Chủ nhật khoảng 3–4 giờ sáng, script chép sheet `KHO` sang một sheet ẩn `SL_yyyy-mm-dd_KHO` trong cùng
+Google Sheet và giữ **8 bản gần nhất** (khoảng 2 tháng). Muốn có bản ngay (vd. trước khi thay thế kho), bấm **Sao lưu ngay**
+trong khung **Sao lưu tự động** ở tab Kho. Xem các sheet ẩn: **Xem › Sheet đã ẩn** trong Google Sheet.
+
+**Sao lưu ra file**: thỉnh thoảng (vd. mỗi tháng) bấm **⬇ Tải kho về Excel** và cất file. File có đủ cột Trạng thái, Sàn, Gian hàng,
 Loại file, Ngày khớp. Google Sheet cũng có **Tệp › Lịch sử phiên bản** để khôi phục về bất kỳ thời điểm nào.
 
 Lịch sử giữ khoảng 500 thao tác gần nhất trong sheet `LICH_SU`. Trang hiện 30 thao tác mới nhất.

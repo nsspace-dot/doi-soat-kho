@@ -24,7 +24,8 @@ Không đăng nhập, không ghi tên người: lịch sử chỉ có thời gia
 Mỗi mã trong sheet `KHO` có `trang_thai`: **`cho`** (Chờ đối soát) hoặc **`khop`** (Đã khớp, kèm `san`, `gian_hang`,
 `loai_file`, `ngay_khop`). Khi đối soát một sàn, chỉ những mã **đang chờ và có trong chứng từ của chính sàn đó** chuyển
 sang `khop`; mã đã `khop` thì giữ nguyên (đối soát lại vẫn tính là khớp, không đổi ngày khớp). Nạp lại một mã đã `khop` sẽ bị
-bỏ qua, không đưa về `cho`. Hàm `donKho()` chạy mỗi đêm (trigger tạo bằng `taoTriggerDonKho()`), xoá mã `cho` quá 60 ngày
+bỏ qua, không đưa về `cho`. Hàm `saoLuuKho()` chạy mỗi Chủ nhật (trigger tạo bằng `taoTriggerSaoLuu()`), chép KHO sang sheet ẩn
+`SL_yyyy-mm-dd_KHO`, giữ 8 bản; tab Kho có nút "Sao lưu ngay" và "Khôi phục bản này". Hàm `donKho()` chạy mỗi đêm (trigger tạo bằng `taoTriggerDonKho()`), xoá mã `cho` quá 60 ngày
 kể từ ngày đối soát và mã `khop` quá 60 ngày kể từ ngày khớp. Kho cũ được chuyển tự động bằng `migrate()` (chạy lại an toàn).
 
 ## Giao diện và chủ đề

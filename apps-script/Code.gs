@@ -20,10 +20,12 @@
      migrate()           chuyển kho cũ sang mô hình trạng thái (cũng tự chạy ở lần gọi đầu)
      donKho()            dọn mã quá 60 ngày (trigger hằng ngày gọi hàm này)
      taoTriggerDonKho()  tạo trigger chạy donKho mỗi ngày khoảng 2-3 giờ sáng (chạy MỘT lần)
+     saoLuuKho()         sao lưu KHO vào sheet ẩn SL_yyyy-mm-dd_KHO, giữ 8 bản gần nhất
+     taoTriggerSaoLuu()  tạo trigger chạy saoLuuKho mỗi Chủ nhật khoảng 3-4 giờ sáng (chạy MỘT lần)
 
    API (không xác thực, không tin dữ liệu gửi lên):
      GET  ?               -> { ok, kho, info, lichSu, homNay }
-     POST text/plain JSON -> { action: 'upload' | 'reconcile' | 'undo', ... }
+     POST text/plain JSON -> { action: 'upload' | 'reconcile' | 'undo' | 'saoLuu' | 'khoiPhuc', ... }
    ===================================================================== */
 
 var TZ = 'Asia/Ho_Chi_Minh';
@@ -44,6 +46,8 @@ var LIMITS = {
   NGAY_CU_NHAT: 3,       // năm: ngày đối soát mang theo không được cũ hơn
   BATCH: 2000            // số dòng mỗi lần ghi vào Sheet
 };
+var SAO_LUU_GIU = 8;     // giữ 8 bản sao lưu gần nhất (8 tuần nếu chạy hằng tuần)
+var SAO_LUU_RE = /^SL_(\d{4}-\d{2}-\d{2})_(KHO)$/;
 var GIU_NGAY = 60;       // dọn mã 'cho' quá 60 ngày kể từ ngay_doi_soat, mã 'khop' quá 60 ngày kể từ ngay_khop
 var CODE_RE = /^[A-Z0-9]{4,40}$/;
 var SAN = { shopee: 'Shopee', tiktok: 'TikTok' };
@@ -69,6 +73,8 @@ function dispatch_(body) {
     case 'upload': return actionUpload_(body);
     case 'reconcile': return actionReconcile_(body);
     case 'undo': return actionUndo_(body);
+    case 'saoLuu': saoLuu_(); return readState_();
+    case 'khoiPhuc': return actionKhoiPhuc_(body);
     default: throw userError_('BAD_ACTION', 'Hành động không hợp lệ.');
   }
 }
@@ -376,6 +382,88 @@ function taoTriggerDonKho() {
   return 'Đã tạo trigger: donKho chạy mỗi ngày khoảng 2-3 giờ sáng.';
 }
 
+// Sao lưu hằng tuần: chép KHO vào sheet ẩn SL_yyyy-mm-dd_KHO, giữ SAO_LUU_GIU bản gần nhất.
+// Trigger gọi hàm này; cũng chạy tay được (hoặc bấm "Sao lưu ngay" trên trang).
+function saoLuuKho() {
+  return withLock_(function () { ensureModel_(); return saoLuu_(); });
+}
+
+// Chạy MỘT lần: tạo trigger gọi saoLuuKho mỗi Chủ nhật trong khung 3-4 giờ sáng (giờ Việt Nam).
+function taoTriggerSaoLuu() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'saoLuuKho') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('saoLuuKho').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone(TZ).create();
+  return 'Đã tạo trigger: saoLuuKho chạy mỗi Chủ nhật khoảng 3-4 giờ sáng.';
+}
+
+function saoLuu_() {
+  var now = now_(), ngay = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
+  var kho = readKho_(SHEET_KHO);
+  var ten = 'SL_' + ngay + '_KHO';
+  ghiSaoLuu_(ten, KHO_HEADER, kho);
+  var xoa = donSaoLuu_(SAO_LUU_GIU);
+  var info = readInfo_();
+  info.sao_luu_cuoi = now.toISOString();
+  writeInfo_(info);
+  addHistory_(now, 'Sao lưu', 'Sao lưu ' + kho.length + ' mã kho vào sheet ' + ten + ' (giữ ' + SAO_LUU_GIU + ' bản gần nhất' +
+    (xoa ? ', xoá ' + xoa + ' bản cũ' : '') + ').');
+  return { ok: true, sheet: ten, soMa: kho.length, xoa: xoa };
+}
+
+// Ghi đè một sheet sao lưu (ẩn khỏi thanh tab để không rối mắt).
+function ghiSaoLuu_(name, header, rows) {
+  var ss = ss_();
+  var old = ss.getSheetByName(name);
+  if (old) ss.deleteSheet(old);
+  var sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, header.length).setValues([header]);
+  writeRows_(sh, rows, header.length);
+  sh.hideSheet();
+}
+
+// Các bản sao lưu hiện có, mới nhất trước: [{ ngay: 'yyyy-mm-dd', soMa }]
+function danhSachSaoLuu_() {
+  var out = [];
+  ss_().getSheets().forEach(function (sh) {
+    var m = sh.getName().match(SAO_LUU_RE);
+    if (m) out.push({ ngay: m[1], soMa: Math.max(sh.getLastRow() - 1, 0) });
+  });
+  return out.sort(function (a, b) { return a.ngay < b.ngay ? 1 : a.ngay > b.ngay ? -1 : 0; });
+}
+
+// Xoá bản sao lưu cũ, chỉ giữ `giu` bản mới nhất. Trả về số bản đã xoá.
+function donSaoLuu_(giu) {
+  var ss = ss_(), list = danhSachSaoLuu_(), xoa = 0;
+  list.slice(giu).forEach(function (b) {
+    var sh = ss.getSheetByName('SL_' + b.ngay + '_KHO');
+    if (sh) { ss.deleteSheet(sh); xoa++; }
+  });
+  return xoa;
+}
+
+/* Khôi phục KHO từ một bản sao lưu. Ghi như mọi lần ghi khác (lưu bản trước),
+   nên bấm "Hoàn tác" ngay sau đó là quay về như trước khi khôi phục.         */
+function actionKhoiPhuc_(body) {
+  var ngay = String(body.ngay || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) throw userError_('BAD_DATE', 'Ngày sao lưu không hợp lệ.');
+  var sh = ss_().getSheetByName('SL_' + ngay + '_KHO');
+  if (!sh) throw userError_('NO_BACKUP', 'Không có bản sao lưu ngày ' + ngay + '.');
+  var info = readInfo_();
+  checkVersion_(info, body.phienBan);
+  var last = sh.getLastRow();
+  var rows = (last >= 2 ? sh.getRange(2, 1, last - 1, KHO_HEADER.length).getDisplayValues() : [])
+    .filter(function (r) { return CODE_RE.test(String(r[C.MA])); })
+    .map(function (r) { var row = r.map(String); if (row[C.TT] !== KHOP) row[C.TT] = CHO; return row; });
+  var now = now_();
+  var before = readKho_(SHEET_KHO);
+  commit_(info, before, rows, 'Khôi phục sao lưu', 'Khôi phục kho từ bản sao lưu ngày ' + ngay + ': ' + before.length + ' -> ' +
+    rows.length + ' mã. Bấm Hoàn tác để quay lại như trước khi khôi phục.', now);
+  var st = readState_();
+  st.ketQua = { truoc: before.length, sau: rows.length, ngay: ngay };
+  return st;
+}
+
 /* ============================ GHI CHUNG ============================ */
 
 function checkVersion_(info, phienBan) {
@@ -480,10 +568,11 @@ function readKho_(name) {
 }
 
 // Ghi theo lô LIMITS.BATCH dòng để kho chục nghìn mã vẫn nhanh và không vượt giới hạn.
-function writeRows_(sh, rows) {
+function writeRows_(sh, rows, width) {
+  width = width || KHO_HEADER.length;
   for (var i = 0; i < rows.length; i += LIMITS.BATCH) {
     var chunk = rows.slice(i, i + LIMITS.BATCH);
-    var rg = sh.getRange(2 + i, 1, chunk.length, KHO_HEADER.length);
+    var rg = sh.getRange(2 + i, 1, chunk.length, width);
     rg.setNumberFormat('@');   // giữ mã và ngày dạng chữ (không mất số 0 đầu, không đổi thành ngày)
     rg.setValues(chunk);
   }
@@ -552,7 +641,9 @@ function readState_() {
       giuNgay: GIU_NGAY,
       lanTaiCuoi: info.lan_tai_cuoi ? { thoiGian: info.lan_tai_cuoi, soMa: +info.so_ma_tai_cuoi || 0 } : null,
       ghiCuoi: info.ghi_cuoi ? { thoiGian: info.ghi_cuoi, hanhDong: info.hanh_dong_cuoi || '' } : null,
-      coBanTruoc: info.co_ban_truoc === '1'
+      coBanTruoc: info.co_ban_truoc === '1',
+      saoLuuCuoi: info.sao_luu_cuoi || '',
+      saoLuu: danhSachSaoLuu_()
     },
     lichSu: readHistory_(LIMITS.LICH_SU_TRA_VE)
   };

@@ -59,7 +59,10 @@ var Api = (function () {
     },
     undo: function (phienBan) {
       return request('POST', { action: 'undo', phienBan: phienBan });
-    }
+    },
+    saoLuu: function () { return request('POST', { action: 'saoLuu' }); },
+    // Khôi phục KHO từ bản sao lưu ngày 'yyyy-mm-dd' (Hoàn tác được)
+    khoiPhuc: function (ngay, phienBan) { return request('POST', { action: 'khoiPhuc', ngay: ngay, phienBan: phienBan }); }
   };
 })();
 

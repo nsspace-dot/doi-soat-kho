@@ -23,6 +23,8 @@ class Sheet {
   }
   getRange(row, col, nr, nc) { return new Range(this, row, col, nr || 1, nc || 1); }
   setFrozenRows() {}
+  getName() { return this.name; }
+  hideSheet() { this.hidden = true; return this; }
   deleteRows(start, n) { this.data.splice(start - 1, n); }
 }
 
@@ -68,18 +70,22 @@ function createGas(opts) {
   const state = { lockFree: true, now: new Date('2026-10-27T03:00:00Z'), triggers: [] };
   const ss = {
     getSheetByName: (n) => sheets[n] || null,
-    insertSheet: (n) => (sheets[n] = new Sheet(n))
+    insertSheet: (n) => { if (sheets[n]) throw new Error('Sheet đã có: ' + n); return (sheets[n] = new Sheet(n)); },
+    getSheets: () => Object.values(sheets),
+    deleteSheet: (sh) => { delete sheets[sh.name]; }
   };
   const ctx = {
     console,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     ScriptApp: {
+      WeekDay: { SUNDAY: 'SUNDAY', MONDAY: 'MONDAY' },
       getProjectTriggers: () => state.triggers.slice(),
       deleteTrigger: (t) => { state.triggers = state.triggers.filter((x) => x !== t); },
       newTrigger: (fn) => {
         const t = { fn, getHandlerFunction: () => fn };
         const b = {
           timeBased() { return b; }, everyDays(n) { t.everyDays = n; return b; }, atHour(h) { t.atHour = h; return b; },
+          onWeekDay(d) { t.weekDay = d; return b; },
           inTimezone(z) { t.tz = z; return b; }, create() { state.triggers.push(t); return t; }
         };
         return b;
