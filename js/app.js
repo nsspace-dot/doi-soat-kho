@@ -6,7 +6,7 @@ var App = (function () {
   var esc = Common.escapeHtml, fmtNum = Common.fmtNum;
   var WEEK_MS = 7 * 86400000;
   var TITLES = { kho: 'Kho / Đối soát — kho mã chung', sp: 'Đối soát đơn hàng trả — Shopee', tt: 'Đối soát đơn hàng trả — TikTok Shop',
-                 ds: 'Đã đối soát — mã đã khớp', bc: 'Báo cáo hình — dán bảng ra hình' };
+                 ds: 'Đã đối soát — đã khớp & sàn báo thiếu', bc: 'Báo cáo hình — dán bảng ra hình' };
 
   function $(id) { return document.getElementById(id); }
 
@@ -94,7 +94,7 @@ var App = (function () {
     Kho.onChange(renderLookup);
     $('lookupInput').addEventListener('input', renderLookup);
     renderStatus();
-    KhoTab.init(); SP.init(); TT.init(); DsTab.init(); BcTab.init();
+    KhoTab.init(); SP.init(); TT.init(); DsTab.init(); TdTab.init(); BcTab.init();
     if (Api.configured()) Kho.refresh().catch(function () {});
   }
 

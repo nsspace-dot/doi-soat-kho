@@ -239,6 +239,8 @@ async function runMatchInner() {
   /* ---- Kho chung: xoá mã Shopee đã khớp (sau khi người dùng đồng ý) ---- */
   await yieldThread();
   renderTableC();
+  // Theo dõi qua các tuần: lưu danh sách "Sàn báo, kho chưa nhận" rồi vẽ lại cột Theo dõi / KHO đã lưu
+  await KhoSync.guiTheoDoi('sp', 'shopee', missA);
   await KhoSync.offerKhop('sp', 'shopee', T.khop, T.daKhopTruoc.length);
 }
 
@@ -263,11 +265,13 @@ function renderTableA() {
   _$('actA').style.display = resultMissA.length ? 'flex' : 'none';
   XuatThieu.veTinNhan(_$('dvvcBox'), XuatThieu.dvvcItems('shopee', resultMissA, allTimes));
   if (!filtered.length) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="10"><span class="emo" aria-hidden="true">✅</span> Tất cả mã Shopee đều đã có hàng về kho</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="11"><span class="emo" aria-hidden="true">✅</span> Tất cả mã Shopee đều đã có hàng về kho</td></tr>';
     pager.innerHTML = ''; return;
   }
   var totalPages = Math.ceil(filtered.length/pageSize), start = (pageA-1)*pageSize;
-  tbody.innerHTML = filtered.slice(start, start+pageSize).map(function(r, i) {
+  var tdM = TheoDoi.map(Kho.theoDoi());
+  tbody.innerHTML = filtered.slice(start, start+pageSize).map(function(r0, i) {
+    var r = TheoDoi.boSung(r0, tdM, 'shopee');
     return '<tr><td>'+(start+i+1)+'</td>'+
       '<td><span class="shop-tag">'+esc(r.shop)+'</span></td>'+
       '<td><span class="type-tag">'+esc(TrangThai.loaiCuaDong(r))+'</span></td>'+
@@ -275,7 +279,7 @@ function renderTableA() {
       '<td><code style="opacity:.7">'+esc(r.oid||'—')+'</code></td>'+
       '<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis" title="'+esc(r.prod||'')+'">'+esc(r.prod||'—')+'</td>'+
       '<td>'+esc(r.prov||'—')+'</td>'+
-      UI.ndCells(r)+'</tr>';
+      UI.ndCells(r)+UI.tdCell(r.td)+'</tr>';
   }).join('');
   UI.renderPager(pager, pageA, totalPages, function(p){ pageA=p; renderTableA(); });
 }
@@ -381,6 +385,8 @@ function init() {
   UI.bindFileFields(_$('list1'), byKey);
   UI.bindFileFields(_$('list2'), byKey);
   KhoSync.onNote('sp', function (n) { khopNote = n; renderTableC(); });
+  // Danh sách theo dõi đổi (vừa lưu, sửa KHO ở tab Đã đối soát…) -> vẽ lại cột Theo dõi / KHO đã lưu
+  Kho.onChange(function () { if (resultMissA.length) renderTableA(); });
   renderAll();
 }
 

@@ -61,6 +61,10 @@ var Api = (function () {
       return request('POST', { action: 'undo', phienBan: phienBan });
     },
     saoLuu: function () { return request('POST', { action: 'saoLuu' }); },
+    // Theo dõi "Sàn báo, kho chưa nhận": gửi danh sách thiếu của lần đối soát vừa chạy
+    theoDoi: function (san, thieu) { return request('POST', { action: 'theoDoi', san: san, thieu: thieu }); },
+    // Sửa một dòng theo dõi: { kho?, ghiChu?, trangThai?: 'xong' | 'thieu' }
+    suaTheoDoi: function (san, ma, patch) { return request('POST', Object.assign({ action: 'suaTheoDoi', san: san, ma: ma }, patch)); },
     // Khôi phục KHO từ bản sao lưu ngày 'yyyy-mm-dd' (Hoàn tác được)
     khoiPhuc: function (ngay, phienBan) { return request('POST', { action: 'khoiPhuc', ngay: ngay, phienBan: phienBan }); }
   };
@@ -84,6 +88,8 @@ var Kho = (function () {
 
   // Dòng kho: [ma_sach, ma_goc, ngay_doi_soat, trang_thai, san, gian_hang, loai_file, ngay_khop]
   function rows() { return state && state.kho ? state.kho : []; }
+  // Dòng theo dõi "Sàn báo, kho chưa nhận" (sheet THEO_DOI)
+  function theoDoi() { return state && state.theoDoi ? state.theoDoi : []; }
   // -> { c, id, d } cho thuật toán đối soát (mọi mã, cả 'cho' lẫn 'khop')
   function items() {
     return (state && state.kho ? state.kho : []).map(function (r) { return { c: r[0], id: r[1] || r[0], d: r[2] }; });
@@ -95,7 +101,7 @@ var Kho = (function () {
   }
 
   return {
-    refresh: refresh, apply: apply, rows: rows, items: items, codeSet: codeSet,
+    refresh: refresh, apply: apply, rows: rows, theoDoi: theoDoi, items: items, codeSet: codeSet,
     onChange: function (fn) { listeners.push(fn); },
     get state() { return state; }, get status() { return status; }, get error() { return error; }
   };

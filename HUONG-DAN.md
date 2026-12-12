@@ -32,6 +32,9 @@ Lần đầu gọi, script tự tạo các sheet `KHO`, `KHO_TRUOC`, `THONG_TIN`
 
 ## A2. Nâng cấp từ bản cũ (kho đang có dữ liệu)
 
+Mỗi lần nâng cấp chỉ cần làm lại các bước dưới đây; script tự tạo sheet mới khi cần (vd `THEO_DOI` cho phần theo dõi
+sàn báo thiếu), dữ liệu đang có giữ nguyên.
+
 Bản mới **không xoá mã khi khớp** mà chỉ đổi trạng thái, nên sheet `KHO` có cấu trúc mới
 (`ma_sach | ma_goc | ngay_doi_soat | trang_thai | san | gian_hang | loai_file | ngay_khop`) và **bỏ cột người tải**.
 
@@ -124,10 +127,26 @@ khi bật "Loại mã không thuộc TikTok", các mã SPXVN / GY… bị loại
 
 ### 3. Tab "Đã đối soát"
 
+Tab này có 2 tab con.
+
+**Mã đã khớp**
 - Bảng mọi mã **Đã khớp**: mã, sàn, gian hàng, loại file, ngày đối soát, ngày khớp.
 - Lọc theo **Sàn**, **Gian hàng**, **Tuần khớp** (tuần ISO, vd "Tuần 44/2026") và ô **Tìm mã**.
 - **Xuất Excel** xuất đúng các mã đang hiện theo bộ lọc; cột mã khoá dạng Text.
 - Dòng "Giữ 60 ngày rồi tự dọn" nhắc rằng mã Đã khớp tự rời kho sau 60 ngày kể từ ngày khớp.
+
+**Sàn báo thiếu** (theo dõi "Sàn báo, kho chưa nhận" qua các tuần)
+- Mỗi lần bấm **Tiến hành đối soát** ở tab Shopee/TikTok, các mã sàn báo nhưng kho chưa nhận được **tự lưu** vào đây
+  (dòng xanh "Đã lưu theo dõi: X mã mới, Y mã vẫn thiếu từ trước" ở trên bảng). Không cần bấm gì thêm, không đổi kho.
+- Mỗi mã có: **Sàn báo lần đầu**, **Số ngày** thiếu, **Số tuần sàn báo** (đối soát lại trong cùng tuần không tăng).
+  Mã thiếu từ 14 ngày trở lên tô đỏ.
+- Khi mã đó được nạp vào kho (dán Zalo / file ở tab Kho), nó **tự chuyển "Đã về kho"** kèm ngày về.
+- Gõ **KHO** và **Ghi chú** ngay trong bảng (vd KHO "NVS", ghi chú "đã khiếu nại 05/11"), bấm ra ngoài là lưu.
+  KHO đã gõ được giữ qua các tuần: tuần sau sàn báo lại mã đó, cột KHO ở tab Shopee/TikTok tự điền (có nhãn **đã lưu**),
+  và đi luôn vào file **Xuất "Sàn báo, kho chưa nhận"**, **Chép bảng**, **Xuất file đòi ĐVVC**.
+- **Đã xử lý**: khi đã khiếu nại xong / được hoàn tiền thì bấm để ẩn khỏi danh sách Đang thiếu. **Mở lại** nếu bấm nhầm.
+- Lọc **Trạng thái** (Đang thiếu / Đã về kho / Đã xử lý / Tất cả), **Sàn**, **Gian hàng**, **Tìm mã**; **Xuất Excel** theo bộ lọc.
+- Dọn tự động cùng lúc dọn kho: mã Đang thiếu mà sàn **không báo lại** quá 60 ngày, mã Đã về kho / Đã xử lý quá 60 ngày.
 
 ### 4. Ô "Tìm một mã" (đầu trang, mọi tab)
 

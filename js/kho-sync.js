@@ -91,5 +91,28 @@ var KhoSync = (function () {
     });
   }
 
-  return { loadForRun: loadForRun, offerKhop: offerKhop, hide: hide, onNote: onNote };
+  /* ---------- Theo dõi "Sàn báo, kho chưa nhận" qua các tuần ----------
+     Tự gửi danh sách thiếu của lần đối soát vừa chạy (không đổi kho, không cần
+     xác nhận). Lỗi mạng chỉ báo + nút gửi lại, không chặn bước chuyển Đã khớp. */
+  function guiTheoDoi(pfx, san, missA) {
+    var box = document.getElementById(pfx + '_tdBox');
+    var items = TheoDoi.payload(missA);
+    function ve(kind, text, retry) {
+      box.innerHTML = '<span class="chip ' + kind + '">' + esc(text) + '</span>' +
+        (retry ? '<button class="btn-export" type="button">Gửi lại</button>' : '');
+      if (retry) box.querySelector('button').onclick = function () { guiTheoDoi(pfx, san, missA); };
+    }
+    if (!items.length || !Api.configured()) { box.innerHTML = ''; return Promise.resolve(); }
+    ve('chip-warn', 'Đang lưu danh sách theo dõi…');
+    return Api.theoDoi(san, items).then(function (st) {
+      Kho.apply(st);
+      var k = st.ketQua || {};
+      ve('chip-ok', 'Đã lưu theo dõi: ' + fmtNum(k.them || 0) + ' mã mới, ' + fmtNum(k.vanThieu || 0) + ' mã vẫn thiếu từ trước' +
+        (k.khac ? ', ' + fmtNum(k.khac) + ' mã đã về kho / đã xử lý' : '') + '. Xem ở tab Đã đối soát › Sàn báo thiếu.');
+    }, function (err) {
+      ve('chip-warn', 'Chưa lưu được danh sách theo dõi: ' + err.message, true);
+    });
+  }
+
+  return { loadForRun: loadForRun, offerKhop: offerKhop, hide: hide, onNote: onNote, guiTheoDoi: guiTheoDoi };
 })();

@@ -10,8 +10,11 @@ var XuatThieu = (function () {
   var tuanDaNhap = {};   // nhớ tuần vừa nhập trong phiên làm việc, mỗi sàn một giá trị
 
   // Dòng kết quả đối soát -> dòng của bảng theo dõi.
-  function recs(missA) {
-    return (missA || []).map(function (r) {
+  // san: có thì điền KHO đã ghi tay / đã lưu ở danh sách theo dõi vào chỗ "Chưa rõ".
+  function recs(missA, san) {
+    var m = san ? TheoDoi.map(Kho.theoDoi()) : null;
+    return (missA || []).map(function (r0) {
+      var r = m ? TheoDoi.boSung(r0, m, san) : r0;
       return { tid: r.tid, shop: r.shop, typeLabel: TrangThai.loaiCuaDong(r), prod: r.prod, variant: r.variant,
         kho: r.kho || NhanDien.CHUA_RO, khoNguon: r.khoNguon || '', time: r.time || '',
         dvvc: r.dvvcTen || NhanDien.CHUA_RO, dvvcNguon: r.dvvcNguon || '', lyDo: r.lyDo || '', oid: r.oid || '', week: r.week || '' };
@@ -30,14 +33,14 @@ var XuatThieu = (function () {
     if (!missA || !missA.length) { UI.toast('Không có mã nào để xuất.'); return; }
     var tuan = await hoiTuan(san, times, 'Xuất Excel');
     if (tuan === null) return;
-    UI.downloadWb(Template.buildExportWorkbook(san, recs(missA), tuan), FILE[san] + new Date().toISOString().slice(0, 10) + '.xlsx');
+    UI.downloadWb(Template.buildExportWorkbook(san, recs(missA, san), tuan), FILE[san] + new Date().toISOString().slice(0, 10) + '.xlsx');
   }
 
   async function chep(san, missA, times) {
     if (!missA || !missA.length) { UI.toast('Không có mã nào để chép.'); return; }
     var tuan = await hoiTuan(san, times, 'Chép bảng');
     if (tuan === null) return;
-    var ok = await UI.copyText(Template.toTsv(Template.exportAoa(recs(missA), tuan)));
+    var ok = await UI.copyText(Template.toTsv(Template.exportAoa(recs(missA, san), tuan)));
     if (ok) UI.toast('Đã chép ' + missA.length + ' dòng + tiêu đề. Dán (Ctrl+V) vào Google Sheets.', 5000, 'ok');
     else UI.alert('Chưa chép được', 'Trình duyệt không cho chép vào bộ nhớ tạm. Hãy dùng nút Xuất Excel.');
   }
@@ -46,7 +49,7 @@ var XuatThieu = (function () {
   // Dòng kết quả đối soát -> dòng của file đòi ĐVVC.
   function dvvcItems(san, missA, times) {
     var tuan = tuanGoiY(san, times);
-    return recs(missA).map(function (r) {
+    return recs(missA, san).map(function (r) {
       return { ma: r.tid, dvvc: r.dvvc, dvvcNguon: r.dvvcNguon, gian: r.shop, loai: r.typeLabel, maDon: r.oid, sp: r.prod,
         lyDo: r.lyDo, tuan: r.week || tuan, kho: r.kho, khoNguon: r.khoNguon };
     });
