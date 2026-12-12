@@ -252,10 +252,57 @@ var KhoTab = (function () {
         return '<tr><td>' + esc(UI.fmtIso(h.thoiGian)) + '</td><td><b>' + esc(h.hanhDong) + '</b></td><td>' + esc(h.chiTiet) + '</td></tr>';
       }).join('');
     }
+    renderSaoLuu(ok ? st : null);
     render();
   }
 
+  /* ---------- Sao lưu tự động (mỗi Chủ nhật, giữ 8 bản) ---------- */
+  function ngayVn(iso) { var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; }
+  function renderSaoLuu(st) {
+    var list = st && st.info.saoLuu ? st.info.saoLuu : [];
+    $('kho_slNote').textContent = !st ? '—' : (st.info.saoLuuCuoi
+      ? 'Lần cuối: ' + UI.fmtIso(st.info.saoLuuCuoi) + ' · giữ 8 bản gần nhất trong Google Sheet (sheet ẩn SL_…_KHO).'
+      : 'Chưa có bản sao lưu nào. Người quản trị chạy taoTriggerSaoLuu một lần để tự sao lưu mỗi Chủ nhật (xem HUONG-DAN.md).');
+    $('kho_btnSaoLuu').disabled = !st;
+    $('kho_slBody').innerHTML = list.length ? list.map(function (b) {
+      return '<tr><td>' + esc(ngayVn(b.ngay)) + '</td><td>' + fmtNum(b.soMa) + ' mã</td>' +
+        '<td><button class="btn-export" data-ngay="' + esc(b.ngay) + '">Khôi phục bản này</button></td></tr>';
+    }).join('') : '<tr class="empty-row"><td colspan="3">Chưa có bản sao lưu.</td></tr>';
+  }
+
+  async function saoLuuNgay() {
+    if (!Api.configured()) { UI.alert('Chưa cấu hình máy chủ kho chung', UI.guideHtml()); return; }
+    $('kho_btnSaoLuu').disabled = true;
+    try {
+      var st = await Api.saoLuu();
+      Kho.apply(st);
+      UI.toast('Đã sao lưu ' + fmtNum(st.info.soMa) + ' mã kho', null, 'ok');
+    } catch (err) { UI.alert('Chưa sao lưu được', esc(err.message)); }
+    finally { $('kho_btnSaoLuu').disabled = false; }
+  }
+
+  async function khoiPhuc(ngay) {
+    try { await Kho.refresh(); } catch (err) { UI.alert('Không đọc được kho chung', esc(err.message)); return; }
+    var info = Kho.state.info;
+    var b = (info.saoLuu || []).find(function (x) { return x.ngay === ngay; });
+    if (!b) { UI.alert('Không còn bản sao lưu này', 'Bản sao lưu ngày ' + esc(ngayVn(ngay)) + ' không còn. Bấm Làm mới để xem danh sách mới.'); return; }
+    var ok = await UI.confirm('Khôi phục kho từ bản sao lưu',
+      'Kho chung (đang có <b>' + fmtNum(info.soMa) + '</b> mã) sẽ được thay bằng bản sao lưu ngày <b>' + esc(ngayVn(ngay)) +
+      '</b> (<b>' + fmtNum(b.soMa) + '</b> mã), gồm cả trạng thái Chờ đối soát / Đã khớp.<br>Bấm "Hoàn tác" ngay sau đó nếu muốn quay lại.',
+      'Khôi phục', true);
+    if (!ok) return;
+    try {
+      var st = await Api.khoiPhuc(ngay, info.phienBan);
+      Kho.apply(st);
+      UI.toast('Đã khôi phục kho từ bản ngày ' + ngayVn(ngay) + ' · kho có ' + fmtNum(st.info.soMa) + ' mã', null, 'ok');
+    } catch (err) { UI.alert('Chưa khôi phục được', esc(err.message)); }
+  }
+
   function init() {
+    $('kho_slBody').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-ngay]');
+      if (b) khoiPhuc(b.getAttribute('data-ngay'));
+    });
     UI.memDel('doiSoat_tenNguoiTai');   // bản trước có lưu tên người; không dùng nữa
     var draft = UI.memGet(DRAFT_KEY);
     if (draft) $('kho_input').value = draft;
@@ -273,6 +320,6 @@ var KhoTab = (function () {
     renderKhoCard();
   }
 
-  return { init: init, process: process, clearAll: clearAll, save: save, refresh: refresh,
+  return { init: init, process: process, clearAll: clearAll, save: save, refresh: refresh, saoLuuNgay: saoLuuNgay,
            exportKho: exportKho, undo: undo, removeFile: removeFile };
 })();

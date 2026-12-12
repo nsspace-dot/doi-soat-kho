@@ -255,6 +255,8 @@ async function runMatchInner() {
   /* Kho chung: chỉ xoá mã TikTok đã khớp; mã bị lọc (SPXVN/GY) không nằm trong R.toRemove. */
   await yieldThread();
   renderTableC();
+  // Theo dõi qua các tuần: lưu danh sách "Sàn báo, kho chưa nhận" rồi vẽ lại cột Theo dõi / KHO đã lưu
+  await KhoSync.guiTheoDoi('tt', 'tiktok', missA);
   await KhoSync.offerKhop('tt', 'tiktok', T.khop, T.daKhopTruoc.length);
 }
 
@@ -269,18 +271,20 @@ function renderTableA() {
   _$('actA').style.display = resultMissA.length > 0 ? 'flex' : 'none';
   XuatThieu.veTinNhan(_$('dvvcBox'), XuatThieu.dvvcItems('tiktok', resultMissA, allTimes));
   if (!filtered.length) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="7"><span class="emo" aria-hidden="true">✅</span> Tất cả mã vận đơn đều khớp dữ liệu Kho</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="8"><span class="emo" aria-hidden="true">✅</span> Tất cả mã vận đơn đều khớp dữ liệu Kho</td></tr>';
     pager.innerHTML = ''; return;
   }
   const totalPages = Math.ceil(filtered.length/pageSize);
   const startIdx = (pageA-1)*pageSize;
   const pageData = filtered.slice(startIdx, startIdx+pageSize);
-  tbody.innerHTML = pageData.map(function(r,i){
+  var tdM = TheoDoi.map(Kho.theoDoi());
+  tbody.innerHTML = pageData.map(function(r0,i){
+    var r = TheoDoi.boSung(r0, tdM, 'tiktok');
     return '<tr><td>'+(startIdx+i+1)+'</td>'+
       '<td><span class="shop-tag">'+esc(r.shop)+'</span></td>'+
       '<td><span class="type-tag">'+esc(TrangThai.loaiCuaDong(r))+'</span></td>'+
       '<td><code>'+esc(r.tid)+'</code></td>'+
-      UI.ndCells(r)+'</tr>';
+      UI.ndCells(r)+UI.tdCell(r.td)+'</tr>';
   }).join('');
   UI.renderPager(pager, pageA, totalPages, function(p){pageA=p; renderTableA();});
 }
@@ -401,6 +405,8 @@ function init() {
   UI.setupDropZone(_$('zone1'), _$('inp1'), addFiles);
   UI.bindFileFields(_$('list1'), function (key) { return filesA[+key]; });
   KhoSync.onNote('tt', function (n) { khopNote = n; renderTableC(); });
+  // Danh sách theo dõi đổi (vừa lưu, sửa KHO ở tab Đã đối soát…) -> vẽ lại cột Theo dõi / KHO đã lưu
+  Kho.onChange(function () { if (resultMissA.length) renderTableA(); });
   renderAll();
 }
 

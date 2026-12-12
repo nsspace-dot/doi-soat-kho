@@ -436,3 +436,17 @@ td.nd-lydo { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .dvvc-row + .dvvc-row { border-top: 1px solid var(--border); }
 .dvvc-row > span { color: var(--text); }
 .dvvc-row .btn-export { background: var(--surface); }
+
+/* ---- Sao lưu tự động (tab Kho) ---- */
+.sl-box { margin-top: 20px; padding-top: 16px; border-top: var(--bw) var(--bstyle) var(--border); }
+.sl-box .field-note { margin-bottom: 10px; }
+
+/* ---- Theo dõi "Sàn báo thiếu" (tab Đã đối soát) ---- */
+.td-in { background: var(--input-bg); color: var(--text); border: var(--bw) solid var(--border-strong); border-radius: var(--radius-sm);
+  padding: 5px 8px; font-size: 14px; font-family: inherit; width: 100%; min-width: 80px; }
+.td-kho { max-width: 90px; }
+.td-ghi { min-width: 160px; }
+.td-in:focus { border-color: var(--accent); outline: none; }
+.td-in:disabled { color: var(--text-muted); border-style: dashed; }
+.td-table td { vertical-align: middle; }
+.td-cell { white-space: nowrap; }

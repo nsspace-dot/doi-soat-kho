@@ -14,16 +14,22 @@
      KHO_TRUOC  bản sao KHO trước lần ghi gần nhất (để Hoàn tác)
      THONG_TIN  khoa | gia_tri  (lần tải cuối, phiên bản, ...)
      LICH_SU    thoi_gian | hanh_dong | chi_tiet  (giữ ~500 dòng mới nhất)
+     THEO_DOI   mã "Sàn báo, kho chưa nhận" theo dõi qua các tuần (xem TD_HEADER):
+                trạng thái 'thieu' (đang thiếu) | 've' (đã về kho) | 'xong' (đã xử lý),
+                ngày sàn báo lần đầu / gần nhất, số tuần sàn báo, KHO + ghi chú ghi tay.
    Không đăng nhập, không ghi tên người: lịch sử chỉ có thời gian + hành động + số lượng.
 
    Hàm chạy tay trong trình soạn Apps Script:
      migrate()           chuyển kho cũ sang mô hình trạng thái (cũng tự chạy ở lần gọi đầu)
      donKho()            dọn mã quá 60 ngày (trigger hằng ngày gọi hàm này)
      taoTriggerDonKho()  tạo trigger chạy donKho mỗi ngày khoảng 2-3 giờ sáng (chạy MỘT lần)
+     saoLuuKho()         sao lưu KHO vào sheet ẩn SL_yyyy-mm-dd_KHO, giữ 8 bản gần nhất
+     taoTriggerSaoLuu()  tạo trigger chạy saoLuuKho mỗi Chủ nhật khoảng 3-4 giờ sáng (chạy MỘT lần)
 
    API (không xác thực, không tin dữ liệu gửi lên):
      GET  ?               -> { ok, kho, info, lichSu, homNay }
-     POST text/plain JSON -> { action: 'upload' | 'reconcile' | 'undo', ... }
+     POST text/plain JSON -> { action: 'upload' | 'reconcile' | 'undo' | 'saoLuu' | 'khoiPhuc' |
+                                       'theoDoi' | 'suaTheoDoi', ... }
    ===================================================================== */
 
 var TZ = 'Asia/Ho_Chi_Minh';
@@ -44,6 +50,16 @@ var LIMITS = {
   NGAY_CU_NHAT: 3,       // năm: ngày đối soát mang theo không được cũ hơn
   BATCH: 2000            // số dòng mỗi lần ghi vào Sheet
 };
+var SHEET_TD = 'THEO_DOI';
+var TD_HEADER = ['ma_sach', 'ma_goc', 'san', 'gian_hang', 'loai_file', 'ten_sp', 'phan_loai', 'kho', 'dvvc', 'ly_do', 'ghi_chu',
+  'trang_thai', 'lan_dau_bao', 'lan_cuoi_bao', 'so_tuan_bao', 'tuan_cuoi', 'ngay_ve', 'ngay_xu_ly'];
+var TD = { MA: 0, GOC: 1, SAN: 2, GIAN: 3, LOAI: 4, TEN: 5, PL: 6, KHO: 7, DVVC: 8, LYDO: 9, GHI: 10,
+  TT: 11, DAU: 12, CUOI: 13, SOTUAN: 14, TUAN: 15, VE: 16, XONG: 17 };
+var TD_THIEU = 'thieu', TD_VE = 've', TD_XONG = 'xong';
+var TD_ROWS = 20000;
+var CHUA_RO = 'Chưa rõ';
+var SAO_LUU_GIU = 8;     // giữ 8 bản sao lưu gần nhất (8 tuần nếu chạy hằng tuần)
+var SAO_LUU_RE = /^SL_(\d{4}-\d{2}-\d{2})_(KHO)$/;
 var GIU_NGAY = 60;       // dọn mã 'cho' quá 60 ngày kể từ ngay_doi_soat, mã 'khop' quá 60 ngày kể từ ngay_khop
 var CODE_RE = /^[A-Z0-9]{4,40}$/;
 var SAN = { shopee: 'Shopee', tiktok: 'TikTok' };
@@ -69,6 +85,10 @@ function dispatch_(body) {
     case 'upload': return actionUpload_(body);
     case 'reconcile': return actionReconcile_(body);
     case 'undo': return actionUndo_(body);
+    case 'saoLuu': saoLuu_(); return readState_();
+    case 'khoiPhuc': return actionKhoiPhuc_(body);
+    case 'theoDoi': return actionTheoDoi_(body);
+    case 'suaTheoDoi': return actionSuaTheoDoi_(body);
     default: throw userError_('BAD_ACTION', 'Hành động không hợp lệ.');
   }
 }
@@ -263,6 +283,135 @@ function migrateRows_(oldRows) {
   });
 }
 
+/* ----------------- Theo dõi "Sàn báo, kho chưa nhận" ----------------- */
+
+function tdKey_(ma, san) { return ma + '|' + san; }
+
+// Tuần ISO của ngày dd/mm/yyyy: '2026-W44'. Dùng để đếm số TUẦN sàn báo thiếu (chạy lại cùng tuần không tăng).
+function tuanIso_(ddmmyyyy) {
+  var k = dateKey_(ddmmyyyy);
+  var d = new Date(Date.UTC(Math.floor(k / 10000), Math.floor(k / 100) % 100 - 1, k % 100));
+  var day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  var y = d.getUTCFullYear();
+  var w = Math.ceil(((d - Date.UTC(y, 0, 1)) / 86400000 + 1) / 7);
+  return y + '-W' + pad2_(w);
+}
+
+function boChuaRo_(v, max) { var s = cleanText_(v, max); return s === CHUA_RO ? '' : s; }
+
+// Kiểm tra danh sách mã sàn báo thiếu gửi lên.
+function sanitizeTheoDoi_(items) {
+  if (!Array.isArray(items)) throw userError_('BAD_ITEMS', 'Danh sách mã sàn báo thiếu không hợp lệ.');
+  if (items.length > LIMITS.ITEMS) throw userError_('TOO_MANY', 'Mỗi lần tối đa ' + LIMITS.ITEMS + ' mã.');
+  var seen = {}, out = [];
+  items.forEach(function (it) {
+    if (!it || typeof it !== 'object') return;
+    var ma = cleanCode_(it.ma);
+    if (!CODE_RE.test(ma) || seen[ma]) return;
+    seen[ma] = true;
+    out.push({ ma: ma, goc: validGoc_(it.goc, ma), gian: cleanText_(it.gian, LIMITS.GIAN), loai: validLoai_(it.loai),
+      ten: cleanText_(it.ten, 300), phanLoai: cleanText_(it.phanLoai, 200), kho: boChuaRo_(it.kho, 30),
+      dvvc: boChuaRo_(it.dvvc, 40), lyDo: cleanText_(it.lyDo, 200) });
+  });
+  return out;
+}
+
+/* Ghi nhận một lần đối soát: các mã sàn báo nhưng kho chưa nhận.
+   - Mã mới: trạng thái 'thieu', lần đầu = lần cuối = hôm nay, 1 tuần.
+   - Mã đã theo dõi: cập nhật lần cuối; sang tuần mới thì +1 tuần; thông tin
+     sàn (gian, sản phẩm, ĐVVC, lý do) lấy bản mới nếu có. KHO chỉ điền khi
+     đang trống: KHO ghi tay trên trang không bị file sau đè mất.
+     Mã 'xong' / 've' giữ trạng thái.                                        */
+function mergeTheoDoi_(rows, items, san, today) {
+  var tuan = tuanIso_(today), idx = {};
+  var out = rows.map(function (r) { return r.slice(); });
+  out.forEach(function (r, i) { idx[tdKey_(r[TD.MA], r[TD.SAN])] = i; });
+  var them = 0, vanThieu = 0, khac = 0;
+  items.forEach(function (it) {
+    var i = idx[tdKey_(it.ma, san)];
+    if (i === undefined) {
+      them++;
+      out.push([it.ma, it.goc, san, it.gian, it.loai, it.ten, it.phanLoai, it.kho, it.dvvc, it.lyDo, '',
+        TD_THIEU, today, today, '1', tuan, '', '']);
+      return;
+    }
+    var r = out[i];
+    if (r[TD.TT] === TD_THIEU) vanThieu++; else khac++;
+    r[TD.CUOI] = today;
+    if (r[TD.TUAN] !== tuan) { r[TD.SOTUAN] = String((parseInt(r[TD.SOTUAN], 10) || 0) + 1); r[TD.TUAN] = tuan; }
+    [[TD.GOC, it.goc], [TD.GIAN, it.gian], [TD.LOAI, it.loai], [TD.TEN, it.ten], [TD.PL, it.phanLoai],
+     [TD.DVVC, it.dvvc], [TD.LYDO, it.lyDo]].forEach(function (p) { if (p[1]) r[p[0]] = p[1]; });
+    if (!r[TD.KHO] && it.kho) r[TD.KHO] = it.kho;
+  });
+  return { rows: out, them: them, vanThieu: vanThieu, khac: khac };
+}
+
+// Mã đang thiếu mà nay có trong kho -> 'Đã về kho' (ngày về = hôm nay). Trả về khoá các dòng vừa đổi.
+function markVe_(rows, khoSet, today) {
+  var keys = [];
+  var out = rows.map(function (r) {
+    if (r[TD.TT] !== TD_THIEU || !khoSet[r[TD.MA]]) return r;
+    var x = r.slice(); x[TD.TT] = TD_VE; x[TD.VE] = today;
+    keys.push(tdKey_(x[TD.MA], x[TD.SAN]));
+    return x;
+  });
+  return { rows: out, keys: keys };
+}
+
+/* Hoàn tác: các dòng do lần ghi bị hoàn tác đánh dấu 'Đã về kho' (vuaVe) mà mã
+   không còn trong kho -> trở lại 'thieu'; các dòng đã gỡ ở lần hoàn tác trước
+   (hoanTac) mà mã có lại trong kho -> 'Đã về kho' (làm lại).                */
+function undoVe_(rows, khoSet, vuaVe, hoanTac, today) {
+  var a = {}, b = {}, goLai = [], lamLai = [];
+  vuaVe.forEach(function (k) { a[k] = true; });
+  hoanTac.forEach(function (k) { b[k] = true; });
+  var out = rows.map(function (r) {
+    var key = tdKey_(r[TD.MA], r[TD.SAN]), x;
+    if (a[key] && r[TD.TT] === TD_VE && !khoSet[r[TD.MA]]) {
+      x = r.slice(); x[TD.TT] = TD_THIEU; x[TD.VE] = ''; goLai.push(key); return x;
+    }
+    if (b[key] && r[TD.TT] === TD_THIEU && khoSet[r[TD.MA]]) {
+      x = r.slice(); x[TD.TT] = TD_VE; x[TD.VE] = today; lamLai.push(key); return x;
+    }
+    return r;
+  });
+  return { rows: out, goLai: goLai, lamLai: lamLai };
+}
+
+/* Dọn: 'thieu' khi sàn KHÔNG báo lại quá GIU_NGAY ngày (tính từ lần cuối sàn báo),
+   'Đã về kho' quá GIU_NGAY ngày từ ngày về, 'Đã xử lý' quá GIU_NGAY ngày từ ngày xử lý. */
+function cleanupTheoDoi_(rows, today, days) {
+  var tk = dateKey_(today), n = 0;
+  var out = rows.filter(function (r) {
+    var moc = r[TD.TT] === TD_VE ? r[TD.VE] : r[TD.TT] === TD_XONG ? r[TD.XONG] : r[TD.CUOI];
+    var k = dateKey_(moc);
+    if (k === null || daysBetween_(k, tk) <= days) return true;
+    n++;
+    return false;
+  });
+  return { rows: out, xoa: n };
+}
+
+/* Sửa một dòng theo dõi từ trang: KHO, ghi chú, hoặc trạng thái
+   ('xong' = đánh dấu đã xử lý, 'thieu' = mở lại một dòng đã xử lý).        */
+function suaTheoDoi_(rows, ma, san, patch, today) {
+  var found = null, doiTT = '';
+  var out = rows.map(function (r) {
+    if (r[TD.MA] !== ma || r[TD.SAN] !== san) return r;
+    var x = r.slice();
+    if (patch.kho !== undefined) x[TD.KHO] = boChuaRo_(patch.kho, 30);
+    if (patch.ghiChu !== undefined) x[TD.GHI] = cleanText_(patch.ghiChu, 300);
+    if (patch.trangThai === TD_XONG && x[TD.TT] !== TD_XONG) { x[TD.TT] = TD_XONG; x[TD.XONG] = today; doiTT = TD_XONG; }
+    if (patch.trangThai === TD_THIEU && x[TD.TT] === TD_XONG) { x[TD.TT] = TD_THIEU; x[TD.XONG] = ''; doiTT = TD_THIEU; }
+    found = x;
+    return x;
+  });
+  return { rows: out, row: found, doiTT: doiTT };
+}
+
+function khoSet_(rows) { var o = {}; rows.forEach(function (r) { o[r[C.MA]] = true; }); return o; }
+
 /* ============================ HÀNH ĐỘNG ============================ */
 
 function actionUpload_(body) {
@@ -335,6 +484,12 @@ function actionUndo_(body) {
   writeKho_(SHEET_KHO, prev);
   ['lan_tai_cuoi', 'so_ma_tai_cuoi'].forEach(function (k) { info[k] = prevInfo[k] || ''; });
   info.ban_truoc_thong_tin = JSON.stringify(curUpload);
+  var vuaVe = [], hoanTac = [];
+  try { vuaVe = JSON.parse(info.td_vua_ve || '[]'); hoanTac = JSON.parse(info.td_hoan_tac || '[]'); } catch (err) { vuaVe = []; hoanTac = []; }
+  var u = undoVe_(readTd_(), khoSet_(prev), vuaVe, hoanTac, todayStr_(now));
+  if (u.goLai.length || u.lamLai.length) writeTd_(u.rows);
+  info.td_vua_ve = JSON.stringify(u.lamLai);
+  info.td_hoan_tac = JSON.stringify(u.goLai);
   bumpWrite_(info, 'Hoàn tác', now);
   writeInfo_(info);
   addHistory_(now, 'Hoàn tác', 'Đưa kho về bản trước lần ghi gần nhất: ' + cur.length + ' -> ' + prev.length +
@@ -342,6 +497,42 @@ function actionUndo_(body) {
   var st = readState_();
   st.ketQua = { truoc: cur.length, sau: prev.length };
   return st;
+}
+
+function actionTheoDoi_(body) {
+  var sanKey = body.san;
+  if (!SAN[sanKey]) throw userError_('BAD_SAN', 'Sàn không hợp lệ.');
+  var items = sanitizeTheoDoi_(body.thieu);
+  var now = now_(), today = todayStr_(now);
+  var res = mergeTheoDoi_(readTd_(), items, sanKey, today);
+  if (res.rows.length > TD_ROWS) throw userError_('TD_FULL', 'Danh sách theo dõi vượt quá ' + TD_ROWS + ' mã.');
+  if (items.length) {
+    writeTd_(res.rows);
+    addHistory_(now, 'Theo dõi ' + SAN[sanKey], SAN[sanKey] + ' báo thiếu ' + items.length + ' mã: ' + res.them + ' mã mới, ' +
+      res.vanThieu + ' mã vẫn thiếu từ trước' + (res.khac ? ', ' + res.khac + ' mã đã về kho / đã xử lý' : '') + '.');
+  }
+  var st = readState_();
+  st.ketQua = { gui: items.length, them: res.them, vanThieu: res.vanThieu, khac: res.khac };
+  return st;
+}
+
+function actionSuaTheoDoi_(body) {
+  var sanKey = body.san, ma = cleanCode_(body.ma);
+  if (!SAN[sanKey]) throw userError_('BAD_SAN', 'Sàn không hợp lệ.');
+  if (!CODE_RE.test(ma)) throw userError_('BAD_CODE', 'Mã vận đơn không hợp lệ.');
+  var patch = {};
+  if (body.kho !== undefined) patch.kho = body.kho;
+  if (body.ghiChu !== undefined) patch.ghiChu = body.ghiChu;
+  if (body.trangThai !== undefined) {
+    if (body.trangThai !== TD_XONG && body.trangThai !== TD_THIEU) throw userError_('BAD_STATUS', 'Trạng thái không hợp lệ.');
+    patch.trangThai = body.trangThai;
+  }
+  var now = now_();
+  var res = suaTheoDoi_(readTd_(), ma, sanKey, patch, todayStr_(now));
+  if (!res.row) throw userError_('NOT_FOUND', 'Mã ' + ma + ' không có trong danh sách theo dõi ' + SAN[sanKey] + '.');
+  writeTd_(res.rows);
+  if (res.doiTT) addHistory_(now, 'Theo dõi ' + SAN[sanKey], (res.doiTT === TD_XONG ? 'Đánh dấu đã xử lý: ' : 'Mở lại: ') + ma + '.');
+  return readState_();
 }
 
 /* ===================== HÀM CHẠY TAY / TRIGGER ===================== */
@@ -359,11 +550,16 @@ function donKho() {
     var info = readInfo_();
     var before = readKho_(SHEET_KHO);
     var res = cleanupKho_(before, today, GIU_NGAY);
+    var td = cleanupTheoDoi_(readTd_(), today, GIU_NGAY);
+    if (td.xoa) writeTd_(td.rows);
+    var tdNote = td.xoa ? ' Theo dõi sàn báo thiếu: xoá ' + td.xoa + ' dòng quá ' + GIU_NGAY + ' ngày.' : '';
     if (res.cho + res.khop) {
       commit_(info, before, res.rows, 'Dọn kho', 'Dọn mã quá ' + GIU_NGAY + ' ngày: xoá ' + res.cho +
-        ' mã Chờ đối soát, ' + res.khop + ' mã Đã khớp. Kho còn ' + res.rows.length + ' mã.', now);
+        ' mã Chờ đối soát, ' + res.khop + ' mã Đã khớp. Kho còn ' + res.rows.length + ' mã.' + tdNote, now);
+    } else if (td.xoa) {
+      addHistory_(now, 'Dọn kho', tdNote.trim());
     }
-    return { ok: true, cho: res.cho, khop: res.khop, conLai: res.rows.length };
+    return { ok: true, cho: res.cho, khop: res.khop, conLai: res.rows.length, theoDoi: td.xoa };
   });
 }
 
@@ -374,6 +570,91 @@ function taoTriggerDonKho() {
   });
   ScriptApp.newTrigger('donKho').timeBased().everyDays(1).atHour(2).inTimezone(TZ).create();
   return 'Đã tạo trigger: donKho chạy mỗi ngày khoảng 2-3 giờ sáng.';
+}
+
+// Sao lưu hằng tuần: chép KHO vào sheet ẩn SL_yyyy-mm-dd_KHO, giữ SAO_LUU_GIU bản gần nhất.
+// Trigger gọi hàm này; cũng chạy tay được (hoặc bấm "Sao lưu ngay" trên trang).
+function saoLuuKho() {
+  return withLock_(function () { ensureModel_(); return saoLuu_(); });
+}
+
+// Chạy MỘT lần: tạo trigger gọi saoLuuKho mỗi Chủ nhật trong khung 3-4 giờ sáng (giờ Việt Nam).
+function taoTriggerSaoLuu() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'saoLuuKho') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('saoLuuKho').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone(TZ).create();
+  return 'Đã tạo trigger: saoLuuKho chạy mỗi Chủ nhật khoảng 3-4 giờ sáng.';
+}
+
+function saoLuu_() {
+  var now = now_(), ngay = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
+  var kho = readKho_(SHEET_KHO);
+  var ten = 'SL_' + ngay + '_KHO';
+  ghiSaoLuu_(ten, KHO_HEADER, kho);
+  ghiSaoLuu_('SL_' + ngay + '_THEO_DOI', TD_HEADER, readTd_());   // để tra / chép tay; Khôi phục chỉ đổi KHO
+  var xoa = donSaoLuu_(SAO_LUU_GIU);
+  var info = readInfo_();
+  info.sao_luu_cuoi = now.toISOString();
+  writeInfo_(info);
+  addHistory_(now, 'Sao lưu', 'Sao lưu ' + kho.length + ' mã kho vào sheet ' + ten + ' (giữ ' + SAO_LUU_GIU + ' bản gần nhất' +
+    (xoa ? ', xoá ' + xoa + ' bản cũ' : '') + ').');
+  return { ok: true, sheet: ten, soMa: kho.length, xoa: xoa };
+}
+
+// Ghi đè một sheet sao lưu (ẩn khỏi thanh tab để không rối mắt).
+function ghiSaoLuu_(name, header, rows) {
+  var ss = ss_();
+  var old = ss.getSheetByName(name);
+  if (old) ss.deleteSheet(old);
+  var sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, header.length).setValues([header]);
+  writeRows_(sh, rows, header.length);
+  sh.hideSheet();
+}
+
+// Các bản sao lưu hiện có, mới nhất trước: [{ ngay: 'yyyy-mm-dd', soMa }]
+function danhSachSaoLuu_() {
+  var out = [];
+  ss_().getSheets().forEach(function (sh) {
+    var m = sh.getName().match(SAO_LUU_RE);
+    if (m) out.push({ ngay: m[1], soMa: Math.max(sh.getLastRow() - 1, 0) });
+  });
+  return out.sort(function (a, b) { return a.ngay < b.ngay ? 1 : a.ngay > b.ngay ? -1 : 0; });
+}
+
+// Xoá bản sao lưu cũ, chỉ giữ `giu` bản mới nhất. Trả về số bản đã xoá.
+function donSaoLuu_(giu) {
+  var ss = ss_(), list = danhSachSaoLuu_(), xoa = 0;
+  list.slice(giu).forEach(function (b) {
+    var sh = ss.getSheetByName('SL_' + b.ngay + '_KHO');
+    if (sh) { ss.deleteSheet(sh); xoa++; }
+    var td = ss.getSheetByName('SL_' + b.ngay + '_THEO_DOI');
+    if (td) ss.deleteSheet(td);
+  });
+  return xoa;
+}
+
+/* Khôi phục KHO từ một bản sao lưu. Ghi như mọi lần ghi khác (lưu bản trước),
+   nên bấm "Hoàn tác" ngay sau đó là quay về như trước khi khôi phục.         */
+function actionKhoiPhuc_(body) {
+  var ngay = String(body.ngay || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) throw userError_('BAD_DATE', 'Ngày sao lưu không hợp lệ.');
+  var sh = ss_().getSheetByName('SL_' + ngay + '_KHO');
+  if (!sh) throw userError_('NO_BACKUP', 'Không có bản sao lưu ngày ' + ngay + '.');
+  var info = readInfo_();
+  checkVersion_(info, body.phienBan);
+  var last = sh.getLastRow();
+  var rows = (last >= 2 ? sh.getRange(2, 1, last - 1, KHO_HEADER.length).getDisplayValues() : [])
+    .filter(function (r) { return CODE_RE.test(String(r[C.MA])); })
+    .map(function (r) { var row = r.map(String); if (row[C.TT] !== KHOP) row[C.TT] = CHO; return row; });
+  var now = now_();
+  var before = readKho_(SHEET_KHO);
+  commit_(info, before, rows, 'Khôi phục sao lưu', 'Khôi phục kho từ bản sao lưu ngày ' + ngay + ': ' + before.length + ' -> ' +
+    rows.length + ' mã. Bấm Hoàn tác để quay lại như trước khi khôi phục.', now);
+  var st = readState_();
+  st.ketQua = { truoc: before.length, sau: rows.length, ngay: ngay };
+  return st;
 }
 
 /* ============================ GHI CHUNG ============================ */
@@ -397,6 +678,14 @@ function bumpWrite_(info, hanhDong, now) {
 // Lưu bản sao trước khi ghi (để Hoàn tác) rồi ghi kho mới + thông tin + lịch sử.
 // info.__goc là thông tin lần tải cuối lúc vừa đọc (trước khi hành động sửa info).
 function commit_(info, before, after, hanhDong, detail, now) {
+  // Mã sàn báo thiếu nay đã có trong kho -> 'Đã về kho'. Nhớ khoá để Hoàn tác gỡ đúng các dòng này.
+  var ve = markVe_(readTd_(), khoSet_(after), todayStr_(now));
+  if (ve.keys.length) {
+    writeTd_(ve.rows);
+    detail += ' ' + ve.keys.length + ' mã sàn báo thiếu đang theo dõi đã về kho.';
+  }
+  info.td_vua_ve = JSON.stringify(ve.keys);
+  info.td_hoan_tac = '[]';
   writeKho_(SHEET_KHO_TRUOC, before);
   info.ban_truoc_thong_tin = JSON.stringify(info.__goc);
   info.co_ban_truoc = '1';
@@ -480,10 +769,11 @@ function readKho_(name) {
 }
 
 // Ghi theo lô LIMITS.BATCH dòng để kho chục nghìn mã vẫn nhanh và không vượt giới hạn.
-function writeRows_(sh, rows) {
+function writeRows_(sh, rows, width) {
+  width = width || KHO_HEADER.length;
   for (var i = 0; i < rows.length; i += LIMITS.BATCH) {
     var chunk = rows.slice(i, i + LIMITS.BATCH);
-    var rg = sh.getRange(2 + i, 1, chunk.length, KHO_HEADER.length);
+    var rg = sh.getRange(2 + i, 1, chunk.length, width);
     rg.setNumberFormat('@');   // giữ mã và ngày dạng chữ (không mất số 0 đầu, không đổi thành ngày)
     rg.setValues(chunk);
   }
@@ -494,6 +784,22 @@ function writeKho_(name, rows) {
   var last = sh.getLastRow();
   if (last >= 2) sh.getRange(2, 1, last - 1, KHO_HEADER.length).clearContent();
   writeRows_(sh, rows);
+}
+
+function readTd_() {
+  var sh = sheet_(SHEET_TD, TD_HEADER);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, TD_HEADER.length).getDisplayValues()
+    .filter(function (r) { return r[TD.MA]; })
+    .map(function (r) { return r.map(function (v) { return String(v); }); });
+}
+
+function writeTd_(rows) {
+  var sh = sheet_(SHEET_TD, TD_HEADER);
+  var last = sh.getLastRow();
+  if (last >= 2) sh.getRange(2, 1, last - 1, TD_HEADER.length).clearContent();
+  writeRows_(sh, rows, TD_HEADER.length);
 }
 
 function readInfo_() {
@@ -552,8 +858,11 @@ function readState_() {
       giuNgay: GIU_NGAY,
       lanTaiCuoi: info.lan_tai_cuoi ? { thoiGian: info.lan_tai_cuoi, soMa: +info.so_ma_tai_cuoi || 0 } : null,
       ghiCuoi: info.ghi_cuoi ? { thoiGian: info.ghi_cuoi, hanhDong: info.hanh_dong_cuoi || '' } : null,
-      coBanTruoc: info.co_ban_truoc === '1'
+      coBanTruoc: info.co_ban_truoc === '1',
+      saoLuuCuoi: info.sao_luu_cuoi || '',
+      saoLuu: danhSachSaoLuu_()
     },
-    lichSu: readHistory_(LIMITS.LICH_SU_TRA_VE)
+    lichSu: readHistory_(LIMITS.LICH_SU_TRA_VE),
+    theoDoi: readTd_()
   };
 }

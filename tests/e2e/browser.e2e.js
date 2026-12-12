@@ -223,8 +223,11 @@ async function main() {
 
     // Bảng "Sàn báo, kho chưa nhận" có thêm cột ĐVVC + Lý do
     assert.deepEqual(await page.$$eval('#sp_tabA thead th', (t) => t.map((x) => x.textContent)),
-      ['STT', 'Gian hàng', 'Loại file', 'Mã vận đơn', 'Mã đơn hàng', 'Tên sản phẩm', 'Tỉnh/Thành', 'KHO', 'ĐVVC', 'Lý do']);
-    assert.match(await page.locator('#sp_tbodyA tr').first().innerText(), /SPXVN99999999.*Chưa rõ\s+SPX Express\s+Giao thất bại/s);
+      ['STT', 'Gian hàng', 'Loại file', 'Mã vận đơn', 'Mã đơn hàng', 'Tên sản phẩm', 'Tỉnh/Thành', 'KHO', 'ĐVVC', 'Lý do', 'Theo dõi']);
+    assert.match(await page.locator('#sp_tbodyA tr').first().innerText(), /SPXVN99999999.*Chưa rõ\s+SPX Express\s+Giao thất bại\s+Mới tuần này/s);
+    // Theo dõi qua các tuần: mã thiếu đã tự lưu lên server
+    assert.match(await page.textContent('#sp_tdBox'), /Đã lưu theo dõi: 1 mã mới, 0 mã vẫn thiếu từ trước/);
+    assert.deepEqual(ctl.gas.get().theoDoi.map((r) => [r[0], r[2], r[11]]), [['SPXVN99999999', 'shopee', 'thieu']]);
     // Nút xuất hỏi "Tuần đối soát": điền sẵn theo ngày trong file, sửa được
     await page.click('#sp_btnExportA');
     await page.locator('.modal', { hasText: 'Tuần đối soát' }).waitFor();
@@ -294,7 +297,7 @@ async function main() {
     step('TikTok: huỷ không đổi kho; ghi lại chỉ chuyển mã TikTok, GY bị lọc vẫn Chờ đối soát, gian sửa tay đi theo mã');
 
     assert.deepEqual(await page.$$eval('#tt_tabA thead th', (t) => t.map((x) => x.textContent)),
-      ['STT', 'Gian hàng', 'Loại file', 'Mã vận đơn (Tracking ID)', 'KHO', 'ĐVVC', 'Lý do']);
+      ['STT', 'Gian hàng', 'Loại file', 'Mã vận đơn (Tracking ID)', 'KHO', 'ĐVVC', 'Lý do', 'Theo dõi']);
     assert.match(await page.locator('#tt_tbodyA tr').first().innerText(), /862330000077\s+VL\s*đoán\s+J&T Express/);
     await page.click('#tt_btnExportA');
     await page.locator('.modal', { hasText: 'Tuần đối soát' }).waitFor();
@@ -324,7 +327,7 @@ async function main() {
     await page.click('#platBtn_ds');
     await page.locator('#ds_count', { hasText: '3 / 3 mã đã khớp' }).waitFor();
     assert.match(await page.textContent('#ds_giu'), /Giữ 60 ngày rồi tự dọn/);
-    assert.deepEqual(await page.$$eval('#pane_ds thead th', (t) => t.map((x) => x.textContent)),
+    assert.deepEqual(await page.$$eval('#ds_subA thead th', (t) => t.map((x) => x.textContent)),
       ['STT', 'Mã vận đơn', 'Sàn', 'Gian hàng', 'Loại file', 'Ngày đối soát', 'Ngày khớp']);
     await page.selectOption('#ds_san', 'tiktok');
     assert.equal(await page.textContent('#ds_count'), '1 / 3 mã đã khớp');
@@ -393,6 +396,77 @@ async function main() {
     const khopRow = kxRows.find((r) => r[1] === '862330000001');
     assert.deepEqual(khopRow.slice(2, 3).concat(khopRow.slice(5, 8)), ['Đã khớp', 'Shopee', 'Shop A', 'Đơn hàng']);
     step('Tải kho về Excel để sao lưu');
+
+    // Sao lưu ngay -> lỡ thay thế kho -> khôi phục từ bản sao lưu (đủ trạng thái)
+    await page.click('#kho_btnSaoLuu');
+    await page.locator('#kho_slBody tr button', { hasText: 'Khôi phục bản này' }).waitFor();
+    assert.match(await page.textContent('#kho_slNote'), /^Lần cuối: \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
+    const truocSL = ctl.gas.get().kho.map((r) => r.join('|')).sort();
+    ctl.gas.post({ action: 'upload', cheDo: 'thay', phienBan: ctl.gas.get().info.phienBan, items: [{ ma: 'NHAM00000001' }] });
+    await page.click('#st_refresh');
+    await page.locator('#st_count', { hasText: /^1$/ }).waitFor();
+    await page.click('#kho_slBody button[data-ngay]');
+    await page.locator('.modal', { hasText: 'Khôi phục kho từ bản sao lưu' }).waitFor();
+    await modalClick(page, 'Khôi phục');
+    await page.locator('#kho_history tr', { hasText: 'Khôi phục sao lưu' }).first().waitFor();
+    assert.deepEqual(ctl.gas.get().kho.map((r) => r.join('|')).sort(), truocSL, 'khôi phục đúng cả trạng thái và nhãn');
+    step('Sao lưu ngay + khôi phục từ bản sao lưu: kho quay về đủ trạng thái Chờ / Đã khớp');
+
+    /* ---- Theo dõi "Sàn báo, kho chưa nhận" qua các tuần ---- */
+    const tdRow = (ma) => ctl.gas.get().theoDoi.find((r) => r[0] === ma);
+    await page.click('#platBtn_ds');
+    await page.click('#ds_btnB');
+    assert.equal(await page.textContent('#ds_cntB'), '(2)', 'Shopee 1 mã + TikTok 1 mã đang thiếu');
+    assert.deepEqual(await page.$$eval('#ds_subB thead th', (t) => t.map((x) => x.textContent)),
+      ['STT', 'Mã vận đơn', 'Sàn', 'Gian hàng', 'Tên sản phẩm', 'KHO', 'Ghi chú', 'Sàn báo lần đầu', 'Số ngày', 'Số tuần sàn báo', 'Trạng thái', 'Thao tác']);
+    assert.equal(await page.locator('#td_tbody tr').count(), 2);
+    const spRow = page.locator('#td_tbody tr', { hasText: 'SPXVN99999999' });
+    assert.match(await spRow.innerText(), /SPXVN99999999\s+Shopee\s+Shop A sửa tên.*\d{2}\/\d{2}\/\d{4}\s+0 ngày\s+1\s+Đang thiếu/s);
+    // KHO + ghi chú gõ tay được lưu lên server
+    await spRow.locator('.td-kho').fill('NVS');
+    await spRow.locator('.td-kho').press('Tab');
+    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Đã lưu SPXVN99999999'));
+    await page.locator('#td_tbody tr', { hasText: 'SPXVN99999999' }).locator('.td-ghi').fill('Đã khiếu nại 05/11');
+    await page.locator('#td_tbody tr', { hasText: 'SPXVN99999999' }).locator('.td-ghi').press('Tab');
+    await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Đã lưu SPXVN99999999') && !document.querySelector('.td-ghi:disabled'));
+    await page.waitForTimeout(300);
+    assert.deepEqual([tdRow('SPXVN99999999')[7], tdRow('SPXVN99999999')[10]], ['NVS', 'Đã khiếu nại 05/11']);
+    // KHO đã lưu điền vào chỗ "Chưa rõ" ở bảng Sàn báo, kho chưa nhận của tab Shopee
+    await page.click('#platBtn_sp');
+    assert.match(await page.locator('#sp_tbodyA tr').first().innerText(), /SPXVN99999999.*NVS\s*đã lưu\s+SPX Express/s);
+    // Mã đang thiếu được nạp vào kho -> tự "Đã về kho"
+    await page.click('#platBtn_kho');
+    await page.fill('#kho_input', '[QR]: 862330000077');
+    await page.click('text=Xử lý & xem trước');
+    await page.click('#kho_btnSave');
+    await modalClick(page, 'Gộp thêm vào kho');
+    await page.locator('#kho_history tr', { hasText: 'mã sàn báo thiếu đang theo dõi đã về kho' }).first().waitFor();
+    assert.deepEqual(tdRow('862330000077').slice(11, 12), ['ve']);
+    await page.click('#platBtn_ds');
+    assert.equal(await page.textContent('#ds_cntB'), '(1)');
+    await page.selectOption('#td_tt', 've');
+    assert.match(await page.locator('#td_tbody').innerText(), /862330000077\s+TikTok.*Đã về kho \d{2}\/\d{2}\/\d{4}/s);
+    // Đánh dấu đã xử lý / mở lại
+    await page.selectOption('#td_tt', 'thieu');
+    await page.locator('#td_tbody tr', { hasText: 'SPXVN99999999' }).locator('button', { hasText: 'Đã xử lý' }).click();
+    await page.locator('#ds_cntB', { hasText: '(0)' }).waitFor();
+    assert.equal(tdRow('SPXVN99999999')[11], 'xong');
+    await page.selectOption('#td_tt', 'xong');
+    await page.locator('#td_tbody button', { hasText: 'Mở lại' }).click();
+    await page.locator('#ds_cntB', { hasText: '(1)' }).waitFor();
+    assert.deepEqual([tdRow('SPXVN99999999')[11], tdRow('SPXVN99999999')[7]], ['thieu', 'NVS'], 'mở lại vẫn giữ KHO đã ghi');
+    // Xuất Excel theo bộ lọc
+    await page.selectOption('#td_tt', '');
+    const tdx = await readDownload(page, () => page.click('#td_export'));
+    const tdws = tdx.wb.Sheets[tdx.wb.SheetNames[0]];
+    const tdRows = XLSX.utils.sheet_to_json(tdws, { header: 1 });
+    assert.equal(tdRows.length, 3);
+    assert.deepEqual(tdRows[0].slice(0, 12), ['STT', 'Mã vận đơn', 'Sàn', 'Gian hàng', 'Loại file', 'Tên sản phẩm', 'Phân loại', 'KHO', 'ĐVVC', 'Lý do', 'Ghi chú', 'Trạng thái']);
+    assert.equal(tdws.B2.z, '@');
+    await page.selectOption('#td_tt', 'thieu');
+    await page.screenshot({ path: path.join(OUT, '5b-theo-doi-thieu.png'), fullPage: false });
+    await page.click('#ds_btnA');
+    step('Theo dõi "Sàn báo thiếu": tự lưu sau đối soát, sửa KHO + ghi chú, KHO đã lưu điền lại ở tab sàn, nạp kho -> Đã về kho, Đã xử lý / Mở lại, xuất Excel');
 
     /* ---- Chủ đề (theme) ---- */
     assert.equal(await page.getAttribute('html', 'data-theme'), 'meo-light', 'mặc định: Mèo con, Sáng');
@@ -627,6 +701,18 @@ async function main() {
           if (chuDe === 'toigian') assert.ok(!/\p{Extended_Pictographic}/u.test(tc), name + ' Đã khớp kho: không emoji');
           assert.ok(!ANIMALS.test(await page.locator('#' + t + '_tabC table').innerText()), 'không con vật trong bảng');
           await page.click('#' + t + '_btn-tabA');
+        }
+        if (t === 'ds') {
+          // Tab con "Sàn báo thiếu" (ô nhập KHO / ghi chú, nhãn trạng thái)
+          await page.click('#ds_btnB');
+          await page.selectOption('#td_tt', '');
+          const rb = await scanContrast(page);
+          assert.deepEqual(rb.fails, [], name + ' Đã đối soát / Sàn báo thiếu');
+          const tb = await visibleText(page);
+          if (chuDe !== 'meo') assert.ok(!ANIMALS.test(tb), name + ' Sàn báo thiếu: không con vật');
+          if (chuDe === 'toigian') assert.ok(!/\p{Extended_Pictographic}/u.test(tb), name + ' Sàn báo thiếu: không emoji');
+          await page.selectOption('#td_tt', 'thieu');
+          await page.click('#ds_btnA');
         }
       }
       // Hộp xác nhận

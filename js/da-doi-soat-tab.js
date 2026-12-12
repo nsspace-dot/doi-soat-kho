@@ -32,6 +32,7 @@ var DsTab = (function () {
 
   function render() {
     shown = DaDoiSoat.filter(all, current());
+    $('ds_cntA').textContent = Kho.status === 'ok' ? '(' + fmtNum(all.length) + ')' : '';
     var ready = Kho.status === 'ok';
     $('ds_empty').hidden = !ready || all.length > 0;
     $('ds_body').hidden = ready && !all.length;
@@ -62,5 +63,14 @@ var DsTab = (function () {
     load();
   }
 
-  return { init: init, exportExcel: exportExcel, render: render };
+  // Tab con: 'A' = Mã đã khớp, 'B' = Sàn báo thiếu (js/theo-doi-tab.js)
+  function sub(which, btn) {
+    ['A', 'B'].forEach(function (k) {
+      $('ds_sub' + k).classList.toggle('active', k === which);
+      $('ds_btn' + k).classList.toggle('active', k === which);
+    });
+    if (btn) btn.blur();
+  }
+
+  return { init: init, exportExcel: exportExcel, render: render, sub: sub };
 })();

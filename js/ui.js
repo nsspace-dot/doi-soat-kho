@@ -152,12 +152,22 @@ var UI = (function () {
   }
 
   /* ---------- 3 ô KHO · ĐVVC · Lý do của bảng "Sàn báo, kho chưa nhận" ---------- */
-  function doanTag(nguon) { return nguon === NhanDien.DOAN ? ' <span class="type-tag nd-doan">đoán</span>' : ''; }
+  function doanTag(nguon) {
+    if (nguon === NhanDien.DOAN) return ' <span class="type-tag nd-doan">đoán</span>';
+    if (nguon === 'lưu') return ' <span class="type-tag nd-doan" title="KHO đã ghi ở danh sách theo dõi">đã lưu</span>';
+    return '';
+  }
   function ndCells(r) {
     var ly = r.lyDo || '';
     return '<td>' + esc(r.kho || NhanDien.CHUA_RO) + doanTag(r.khoNguon) + '</td>' +
       '<td>' + esc(r.dvvcTen || NhanDien.CHUA_RO) + doanTag(r.dvvcNguon) + '</td>' +
       '<td class="nd-lydo" title="' + esc(ly) + '">' + esc(ly || '—') + '</td>';
+  }
+
+  // Ô "Theo dõi" ở bảng Sàn báo, kho chưa nhận: Mới / Thiếu từ … · N tuần / Đã về kho / Đã xử lý.
+  function tdCell(info) {
+    var lau = info && info.trangThai === TheoDoi.THIEU && (info.soNgay || 0) >= TheoDoi.LAU;
+    return '<td class="td-cell">' + (lau ? '<span class="badge-red">' : '') + esc(TheoDoi.nhanNgan(info)) + (lau ? '</span>' : '') + '</td>';
   }
 
   function fmtIso(iso) {
@@ -179,6 +189,6 @@ var UI = (function () {
     toast: toast, choose: choose, confirm: confirmBox, alert: alertBox, prompt: promptBox, copyText: copyText, renderPager: renderPager,
     setupDropZone: setupDropZone, memSet: memSet, memGet: memGet, memDel: memDel,
     fmtIso: fmtIso, fileItemHtml: fileItemHtml, bindFileFields: bindFileFields,
-    downloadWb: downloadWb, guideHtml: guideHtml, esc: esc, ndCells: ndCells
+    downloadWb: downloadWb, guideHtml: guideHtml, esc: esc, ndCells: ndCells, tdCell: tdCell
   };
 })();
